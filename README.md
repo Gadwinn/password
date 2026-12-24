@@ -62,7 +62,7 @@ if ($result->isValid()) {
 }
 
 $result->score();            // ScoreLevel enum
-$result->entropyBits();      // float (estimated real entropy)
+$result->entropyBits();      // float (estimated entropy)
 $result->entropyBitsTheoretical(); // float (if password was random)
 $result->crackTimeSeconds(); // float
 $result->length();           // int
@@ -80,7 +80,7 @@ Generator (`PasswordGenerator::generate(array $config): string`):
 
 Validator (`PasswordValidator::validate(string $password, array $rules): ValidationResult`):
 - `min_length` (int, default 8)
-- `max_length` (int, default 0 = unlimited)
+- `max_length` (int, default 0 = unlimited; the search for patterns and the entropy stop at 4096 characters, the rules apply to all of them)
 - `requirements` (array<string,int>) same keys as generator
 - `exclude_ambiguous` (bool)
 - `blacklist` (string[])
@@ -94,7 +94,7 @@ The library provides **two entropy measurements**:
 
 1. **Theoretical Entropy** (`entropyBitsTheoretical()`): Assumes the password was generated randomly from the detected character sets. Calculated as `length * log2(alphabetSize)`.
 
-2. **Estimated Real Entropy** (`entropyBits()`): Uses **Shannon entropy** based on actual character frequency distribution, with penalties for detected patterns:
+2. **Estimated Entropy** (`entropyBits()`): a cautious estimate, not a dictionary check: a common word is only refused if you put it in `blacklist`. Repeated blocks count once (`passwordpassword` = `password`), and five neighbouring keys or more (`qwerty`, `azerty`, `poiuy`) count as two characters. Uses **Shannon entropy** based on actual character frequency distribution, with penalties for detected patterns:
    - Shannon formula: `-sum(p_i * log2(p_i)) * length`
    - Repetition pattern penalty: -25%
    - Sequential pattern penalty: -30% (4 consecutive characters or more, increasing `abcd` or decreasing `4321`)
