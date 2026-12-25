@@ -9,11 +9,26 @@ namespace G\Password\Support;
  */
 final class PatternDetector
 {
+    /** Keyboard rows (QWERTY and AZERTY) */
+    private const array KEYBOARD_ROWS = [
+        'qwertyuiop',
+        'asdfghjkl',
+        'zxcvbnm',
+        'azertyuiop',
+        'qsdfghjklm',
+        'wxcvbn',
+        '1234567890',
+    ];
+
+    /** Shorter runs are found in ordinary words: "liberty" holds "erty" */
+    private const int MIN_KEYBOARD_RUN = 5;
+    private const int KEPT_KEYS = 2;
+
     /**
      * Detects if password contains a straight sequence of length >= $minRun,
      * increasing ("abcd", "1234") or decreasing ("dcba", "4321").
      */
-    public static function hasSequence(string $password, int $minRun = 4): bool
+    public static function hasSequence(#[\SensitiveParameter] string $password, int $minRun = 4): bool
     {
         $chars = preg_split('//u', $password, -1, PREG_SPLIT_NO_EMPTY) ?: [];
         $run = 1;
@@ -38,7 +53,7 @@ final class PatternDetector
     /**
      * Detects a repeated single character run of length >= $minRepeat.
      */
-    public static function hasRepeatingRun(string $password, int $minRepeat = 4): bool
+    public static function hasRepeatingRun(#[\SensitiveParameter] string $password, int $minRepeat = 4): bool
     {
         if ($password === '') {
             return false;
@@ -56,5 +71,32 @@ final class PatternDetector
             }
         }
         return false;
+    }
+
+    /**
+     * Reduces every repeated block to a single one: "passwordpassword" is no stronger than "password".
+     */
+    public static function collapseRepeatedBlocks(#[\SensitiveParameter] string $password): string
+    {
+        return preg_replace('/(.{2,}?)\1+/us', '$1', $password) ?? $password;
+    }
+
+    /**
+     * Reduces neighbouring keys to the first two: "qwertyuiop" is a single choice, not ten.
+     */
+    public static function collapseKeyboardRuns(#[\SensitiveParameter] string $password): string
+    {
+        foreach (self::KEYBOARD_ROWS as $row) {
+            foreach ([$row, strrev($row)] as $keys) {
+                for ($length = strlen($keys); $length >= self::MIN_KEYBOARD_RUN; $length--) {
+                    for ($i = 0; $i + $length <= strlen($keys); $i++) {
+                        $run = substr($keys, $i, $length);
+                        $password = str_ireplace($run, substr($run, 0, self::KEPT_KEYS), $password);
+                    }
+                }
+            }
+        }
+
+        return $password;
     }
 }

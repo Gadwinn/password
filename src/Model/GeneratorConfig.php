@@ -30,7 +30,10 @@ final class GeneratorConfig
         $requirements = $config['requirements'] ?? [];
         $excludeAmbiguous = (bool)($config['exclude_ambiguous'] ?? false);
         $excludedCharacters = [];
-        if (!empty($config['exclude'])) {
+        if (($config['exclude'] ?? '') !== '') {
+            if (!mb_check_encoding((string)$config['exclude'], 'UTF-8')) {
+                throw new GenerationException('The excluded characters must be valid UTF-8.');
+            }
             $excludedCharacters = preg_split('//u', (string)$config['exclude'], -1, PREG_SPLIT_NO_EMPTY) ?: [];
         }
 
