@@ -95,4 +95,47 @@ final class PasswordGeneratorTest extends TestCase
             'set emptied by exclusions' => [['length' => 8, 'requirements' => ['digit' => 1], 'exclude' => '0123456789']],
         ];
     }
+
+    public function testEveryMinimumIsMetWhenTheyFillThePassword(): void
+    {
+        $sets = [
+            'lower' => '/[a-z]/',
+            'upper' => '/[A-Z]/',
+            'digit' => '/[0-9]/',
+            'accented_lower' => '/[^\x00-\x7F]/u',
+        ];
+
+        for ($i = 0; $i < 50; $i++) {
+            $password = (new PasswordGenerator())->generate([
+                'length' => 8,
+                'requirements' => array_map(static fn (): int => 2, $sets),
+            ]);
+
+            foreach ($sets as $name => $pattern) {
+                $this->assertSame(2, preg_match_all($pattern, $password), "$name in $password");
+            }
+        }
+    }
+
+    public function testRequiredCharactersAreNotAlwaysAtTheStart(): void
+    {
+        $firstIsDigit = 0;
+        for ($i = 0; $i < 200; $i++) {
+            $password = (new PasswordGenerator())->generate([
+                'length' => 8,
+                'requirements' => ['digit' => 4, 'lower' => 4],
+            ]);
+            $firstIsDigit += (int) ctype_digit($password[0]);
+        }
+
+        $this->assertGreaterThan(50, $firstIsDigit);
+        $this->assertLessThan(150, $firstIsDigit);
+    }
+
+    public function testShortestPassword(): void
+    {
+        $password = (new PasswordGenerator())->generate(['length' => 1, 'requirements' => ['digit' => 1]]);
+
+        $this->assertMatchesRegularExpression('/^\d$/D', $password);
+    }
 }

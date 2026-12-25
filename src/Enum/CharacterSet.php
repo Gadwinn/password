@@ -43,7 +43,7 @@ enum CharacterSet: string
             self::DIGIT => self::split('0123456789'),
             self::SYMBOL_BASIC => self::split('!@#$%^&*'),
             // Extended symbols are a curated set excluding whitespace.
-            self::SYMBOL_EXTENDED => self::split("()[]{}<>~`_-+=|:;,.?\/\\\"'"),
+            self::SYMBOL_EXTENDED => self::split('()[]{}<>~`_-+=|:;,.?/\\"\''),
             self::ACCENTED_LOWER => self::split('àáâäãåæçèéêëìíîïñòóôöõøœùúûüýÿ'),
             self::ACCENTED_UPPER => self::split('ÀÁÂÄÃÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÖÕØŒÙÚÛÜÝ'),
         };

@@ -23,6 +23,18 @@ final class PasswordValidator
     private const float ENTROPY_GOOD = 60.0;
     private const float ENTROPY_STRONG = 80.0;
 
+    /** Characters searched for patterns at most: the length is chosen by the client */
+    private const int ANALYSED_LENGTH = 4096;
+
+    private const array CHARACTER_SETS = [
+        'lower' => CharacterSet::LOWER,
+        'upper' => CharacterSet::UPPER,
+        'digit' => CharacterSet::DIGIT,
+        'symbol' => CharacterSet::SYMBOL_BASIC,
+        'symbol_extended' => CharacterSet::SYMBOL_EXTENDED,
+        'accented_lower' => CharacterSet::ACCENTED_LOWER,
+        'accented_upper' => CharacterSet::ACCENTED_UPPER,
+    ];
     /**
      * Validate a password with the provided rules array.
      *
@@ -36,7 +48,7 @@ final class PasswordValidator
      *   attempts_per_second?:float
      * } $rules
      */
-    public function validate(string $password, array $rules): ValidationResult
+    public function validate(#[\SensitiveParameter] string $password, array $rules): ValidationResult
     {
         $r = ValidationRules::fromArray($rules);
         $length = self::utf8Length($password);
@@ -58,27 +70,15 @@ final class PasswordValidator
             );
         }
 
-        // Build counts by character set.
-        $counts = [
-            'lower' => 0,
-            'upper' => 0,
-            'digit' => 0,
-            'symbol' => 0,
-            'symbol_extended' => 0,
-            'accented_lower' => 0,
-            'accented_upper' => 0,
-        ];
-        $chars = preg_split('//u', $password, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        foreach ($chars as $ch) {
-            $counts['lower'] += self::inSet($ch, CharacterSet::LOWER);
-            $counts['upper'] += self::inSet($ch, CharacterSet::UPPER);
-            $counts['digit'] += self::inSet($ch, CharacterSet::DIGIT);
-            $counts['symbol'] += self::inSet($ch, CharacterSet::SYMBOL_BASIC);
-            $counts['symbol_extended'] += self::inSet($ch, CharacterSet::SYMBOL_EXTENDED);
-            $counts['accented_lower'] += self::inSet($ch, CharacterSet::ACCENTED_LOWER);
-            $counts['accented_upper'] += self::inSet($ch, CharacterSet::ACCENTED_UPPER);
+        // password_hash() with bcrypt throws on a NUL byte.
+        if (str_contains($password, "\0")) {
+            $issues[] = new ValidationIssue(IssueType::BLACKLIST, 'Password contains a NUL byte.');
         }
 
+        // The rules apply to the whole password, the search for patterns to its start.
+        $valid = $length > 0 ? $password : '';
+        $analysed = mb_substr($valid, 0, self::ANALYSED_LENGTH, 'UTF-8');
+        $counts = self::countBySet($valid);
         // Required sets.
         foreach ($r->requirements() as $key => $min) {
             $min = (int)$min;
@@ -99,7 +99,7 @@ final class PasswordValidator
 
         // Ambiguous characters.
         if ($r->excludeAmbiguous()) {
-            $ambiguousFound = array_intersect($chars, CharacterSet::ambiguousCharacters());
+            $ambiguousFound = self::present(CharacterSet::ambiguousCharacters(), $valid);
             if (!empty($ambiguousFound)) {
                 $issues[] = new ValidationIssue(
                     IssueType::AMBIGUOUS_PRESENT,
@@ -116,7 +116,7 @@ final class PasswordValidator
 
         // Excluded characters.
         if ($r->excludedCharacters()) {
-            $excludedPresent = array_intersect($chars, $r->excludedCharacters());
+            $excludedPresent = self::present($r->excludedCharacters(), $valid);
             if (!empty($excludedPresent)) {
                 $issues[] = new ValidationIssue(
                     IssueType::BLACKLIST,
@@ -127,8 +127,8 @@ final class PasswordValidator
         }
 
         // Patterns.
-        $hasRepeat = PatternDetector::hasRepeatingRun($password);
-        $hasSequence = PatternDetector::hasSequence($password);
+        $hasRepeat = PatternDetector::hasRepeatingRun($analysed);
+        $hasSequence = PatternDetector::hasSequence($analysed);
 
         if ($hasRepeat) {
             $issues[] = new ValidationIssue(IssueType::REPEAT_PATTERN, 'Repeating character run detected.');
@@ -144,7 +144,7 @@ final class PasswordValidator
         $entropyTheoretical = Entropy::bits($length, $alphabetSize);
 
         // Estimated real entropy (Shannon + pattern penalties)
-        $entropyEstimated = Entropy::estimatedEntropy($password, $alphabetSize, $hasRepeat, $hasSequence);
+        $entropyEstimated = Entropy::estimatedEntropy($analysed, $alphabetSize, $hasRepeat, $hasSequence);
 
         // Use estimated entropy for scoring and validation
         $score = self::scoreFromEntropy($entropyEstimated, $issues);
@@ -157,8 +157,8 @@ final class PasswordValidator
         }
         $crackSeconds = self::estimateCrackTime($entropyEstimated, $r->attemptsPerSecond());
 
-        $valid = empty(array_filter($issues, fn(ValidationIssue $i) => $i->type !== IssueType::ENTROPY_LOW));
-        $final = new ValidationResult($valid, $score, $entropyEstimated, $entropyTheoretical, $crackSeconds, $length);
+        $isValid = empty(array_filter($issues, fn(ValidationIssue $i) => $i->type !== IssueType::ENTROPY_LOW));
+        $final = new ValidationResult($isValid, $score, $entropyEstimated, $entropyTheoretical, $crackSeconds, $length);
         $final->setCounts($counts);
         foreach ($issues as $issue) {
             $final->addIssue($issue);
@@ -166,14 +166,36 @@ final class PasswordValidator
         return $final;
     }
 
-    private static function utf8Length(string $input): int
+    /**
+     * Length in characters; 0 when the input is not valid UTF-8.
+     */
+    private static function utf8Length(#[\SensitiveParameter] string $input): int
     {
-        return count(preg_split('//u', $input, -1, PREG_SPLIT_NO_EMPTY) ?: []);
+        return mb_check_encoding($input, 'UTF-8') ? mb_strlen($input, 'UTF-8') : 0;
     }
 
-    private static function inSet(string $char, CharacterSet $set): int
+    /**
+     * @param string[] $chars
+     * @return string[] Those found in the password
+     */
+    private static function present(array $chars, #[\SensitiveParameter] string $password): array
     {
-        return in_array($char, $set->characters(), true) ? 1 : 0;
+        return array_filter($chars, static fn (string $char): bool => str_contains($password, $char));
+    }
+
+    /**
+     * @return array<string,int>
+     */
+    private static function countBySet(#[\SensitiveParameter] string $password): array
+    {
+        $counts = array_fill_keys(array_keys(self::CHARACTER_SETS), 0);
+        foreach (self::CHARACTER_SETS as $key => $set) {
+            foreach ($set->characters() as $char) {
+                $counts[$key] += substr_count($password, $char);
+            }
+        }
+
+        return $counts;
     }
 
     /**
@@ -183,18 +205,9 @@ final class PasswordValidator
     private static function estimateAlphabetSize(array $counts): int
     {
         $size = 0;
-        $map = [
-            'lower' => CharacterSet::LOWER,
-            'upper' => CharacterSet::UPPER,
-            'digit' => CharacterSet::DIGIT,
-            'symbol' => CharacterSet::SYMBOL_BASIC,
-            'symbol_extended' => CharacterSet::SYMBOL_EXTENDED,
-            'accented_lower' => CharacterSet::ACCENTED_LOWER,
-            'accented_upper' => CharacterSet::ACCENTED_UPPER,
-        ];
-        foreach ($counts as $key => $c) {
-            if ($c > 0 && isset($map[$key])) {
-                $size += count($map[$key]->characters());
+        foreach (self::CHARACTER_SETS as $key => $set) {
+            if ($counts[$key] > 0) {
+                $size += count($set->characters());
             }
         }
         return max($size, 1);
@@ -209,7 +222,8 @@ final class PasswordValidator
             return 0.0;
         }
         // Half of the 2^bits possibilities are tried on average.
-        return exp(($entropyBits - 1) * M_LN2) / $attemptsPerSecond;
+        // Beyond the float range, stay finite: INF cannot be encoded in JSON.
+        return min(exp(($entropyBits - 1) * M_LN2) / $attemptsPerSecond, PHP_FLOAT_MAX);
     }
 
     /**

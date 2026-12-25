@@ -44,8 +44,12 @@ final class ValidationRules
         $excludeAmbiguous = (bool)($rules['exclude_ambiguous'] ?? false);
         $blacklist = $rules['blacklist'] ?? [];
         $excluded = [];
-        if (!empty($rules['exclude'])) {
-            $excluded = preg_split('//u', (string)$rules['exclude'], -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $exclude = (string)($rules['exclude'] ?? '');
+        if ($exclude !== '') {
+            if (!mb_check_encoding($exclude, 'UTF-8')) {
+                throw new ValidationException('The excluded characters must be valid UTF-8.');
+            }
+            $excluded = preg_split('//u', $exclude, -1, PREG_SPLIT_NO_EMPTY) ?: [];
         }
         $attemptsPerSecond = (float)($rules['attempts_per_second'] ?? self::DEFAULT_ATTEMPTS_PER_SECOND);
 

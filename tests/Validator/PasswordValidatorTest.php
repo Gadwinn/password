@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace G\Password\Tests\Validator;
 
 use G\Password\Validator\PasswordValidator;
+use G\Password\Enum\IssueType;
 use G\Password\Enum\ScoreLevel;
 use PHPUnit\Framework\TestCase;
 
@@ -148,5 +149,22 @@ final class PasswordValidatorTest extends TestCase
             'negative requirement' => [['requirements' => ['lower' => -1]]],
             'unknown requirement' => [['requirements' => ['emoji' => 1]]],
         ];
+    }
+
+    public function testLengthBoundsAreInclusive(): void
+    {
+        $rules = ['min_length' => 10, 'max_length' => 10, 'requirements' => ['digit' => 2, 'lower' => 0]];
+        $types = static fn (string $password): array => array_map(
+            static fn ($issue) => $issue->type,
+            (new PasswordValidator())->validate($password, $rules)->issues()
+        );
+
+        $exact = $types('kT7vbQ2xmZ');
+
+        $this->assertNotContains(IssueType::LENGTH, $exact);
+        $this->assertNotContains(IssueType::REQUIRED_SET_MISSING, $exact);
+        $this->assertContains(IssueType::LENGTH, $types('kT7vbQ2xm'));
+        $this->assertContains(IssueType::LENGTH, $types('kT7vbQ2xmZp'));
+        $this->assertContains(IssueType::REQUIRED_SET_MISSING, $types('kT7vbQxxmZ'));
     }
 }
